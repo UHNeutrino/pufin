@@ -256,10 +256,10 @@ class UHMC:
             # flavorDF = flavorDF.DefinePerSample("source", "rdfsampleinfo_.AsString()")
             SplineNormalizationsDenomM[f"{label}_m"] = flavorDF.Filter(cut).Sum('Flux_weights')
             # print(f"Selection:{flavorDF.Filter(cut).Count().GetValue()} for {cut}")
-            SelectionTotal += flavorDF.Filter(cut).Count().GetValue()
+            # SelectionTotal += flavorDF.Filter(cut).Count().GetValue()
 
-        print(f"Selection Total {SelectionTotal}")
-        print(f"Total {self.df.Count().GetValue()}")
+        # print(f"Selection Total {SelectionTotal}")
+        # print(f"Total {self.df.Count().GetValue()}")
         
         # Make get the denominator for the normalization for each spline
         
