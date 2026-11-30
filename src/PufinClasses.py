@@ -53,8 +53,6 @@ class UHMC:
             FileExists = False
             if e_range == "8-20GeV" and interaction != "NC":
                 continue
-            elif interaction == "NC" and (flavor == "NuE" or flavor == "NuEBar"):
-                continue
             for file in AllFileDictionary:
                 if (AllFileDictionary[file]['interaction'] == interaction) and (AllFileDictionary[file]['flavor']==flavor) and (AllFileDictionary[file]['e_range']==e_range) and (AllFileDictionary[file]['target']==target):
                     FileExists = True
@@ -96,7 +94,7 @@ class UHMC:
             h = f.Get(self.Config['reweight']['flux_inputs'][flavor]['rw_flux'])
             h.SetDirectory(0)
             f.Close()
-            self.Fluxes[flavor] = h
+            self.Fluxes[flavor] = h.Clone()
         print("Grabbed Fluxes")
 
         self.FluxSplines = {}
@@ -114,15 +112,17 @@ class UHMC:
             # SHAPE (RELATIVE SCALE): First spline made from original histogram
             spline_name = f"g_fluxSpline_{flavor}"
             spline = ROOT.TSpline3(spline_name, graph)
-            self.FluxSplines[flavor] = spline
-        print("Made Splines")
+            self.FluxSplines[flavor] = spline.Clone()
 
         FlavorToNumber = {"NuMu":14,"NuMuBar":-14,"NuE":12,"NuEBar":-12 }
-        TargetToNumber = {"C12":"tgt == 1000060120", "H1":"(tgt == 1000010010 || tgt == 2212)", "O16":"tgt==1000080160", "Ti48":"tgt ==1000220480", "Cl35":"tgt ==1000170350"}
+        TargetToNumber = {"C12":"(tgt == 1000060120)", "H1":"(tgt == 1000010010 || tgt == 2212)", "O16":"(tgt==1000080160)", "Ti48":"(tgt ==1000220480)", "Cl35":"(tgt ==1000170350)"}
         EnergyToCut = {"0-8GeV":"Enu_true<8.01","8-30GeV":"Enu_true>8.01 &&Enu_true<30.01"}
         InteractionToNumber = {"NC":0,"CC":1}
-
-
+        TargetToNumber["H1"] = "("+TargetToNumber["H1"] + " && ((Mode!=36)&&(Mode!=-36))" +")"
+        TargetToNumber["C12"] = "("+TargetToNumber["C12"] + " || (((Mode==36)||(Mode==-36)) && tgta==12)"+")"
+        TargetToNumber["O16"] = "("+TargetToNumber["O16"] + " || (((Mode==36)||(Mode==-36)) && tgta==16)"+")"
+        TargetToNumber["Ti48"] = "("+TargetToNumber["Ti48"] + " || (((Mode==36)||(Mode==-36)) && tgta==48)"+")"
+        TargetToNumber["Cl35"] = "("+TargetToNumber["Cl35"] + " || (((Mode==36)||(Mode==-36) )&& tgta==35)"+")"
 
         RFunctionDeclare = ""
 
@@ -140,15 +140,13 @@ class UHMC:
             if (flavor=={FlavorToNumber[flavor]}){{
                 return {spline_name}->Eval(E);
             }}"""
-        
-        ROOT.gInterpreter.Declare(f"""
-            double GetFluxSplineValue (double E, int flavor) {{
+        cppDeclare = f"""double GetFluxSplineValue (double E, int flavor) {{
                 {RFunctionDeclare}
             else {{
                 return 0.0;
             }}
-        }}
-        """)
+        }}"""
+        ROOT.gInterpreter.Declare(cppDeclare)
         self.df = self.df.Define("Flux_weights", f"GetFluxSplineValue(Enu_true,PDGnu)")
         print("Flux Weights defined")
 
@@ -171,11 +169,8 @@ class UHMC:
         for target in self.Config['filters']['target']:
             ExpScaling[target] = common_factor*self.DetectorConfig['target_percent'][target]
 
+        SelectionTotal = 0
         for interaction, flavor, target, energy_range, in product(self.Config['filters']['interaction'], self.Config['filters']['flavor'], self.Config['filters']['target'],self.Config['filters']['e_range']):
-            if interaction == "NC" and flavor == "NuE":
-                continue
-            elif interaction == "NC" and flavor == "NuEBar":
-                continue
 
             label = f"{interaction}_{flavor}_{target}_{energy_range}"
             hist = self.Fluxes[flavor]
@@ -260,6 +255,11 @@ class UHMC:
             flavorDF = self.df
             # flavorDF = flavorDF.DefinePerSample("source", "rdfsampleinfo_.AsString()")
             SplineNormalizationsDenomM[f"{label}_m"] = flavorDF.Filter(cut).Sum('Flux_weights')
+            # print(f"Selection:{flavorDF.Filter(cut).Count().GetValue()} for {cut}")
+            SelectionTotal += flavorDF.Filter(cut).Count().GetValue()
+
+        print(f"Selection Total {SelectionTotal}")
+        print(f"Total {self.df.Count().GetValue()}")
         
         # Make get the denominator for the normalization for each spline
         
@@ -276,7 +276,7 @@ class UHMC:
                 print(f"Percent Done {i/labelsNumber}")
             i+=1
             if self.SplineNormalizationsDenom[Newlabel] == 0:
-                print(f"File:  {file}\nLabel: {label}")
+                print(f"Label: {label}")
                 print(f"Cut: {FileCuts[label]}")
                 raise ValueError("file cut resulted in 0 events")
 
