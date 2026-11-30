@@ -143,10 +143,6 @@ def CheckGenieFiles(Targets, NChunks, EventsPerChunk, Modes=None, Flavors=None):
         
             for Flavor in Flavors:
 
-                # Just like NEUT: no nue/nuebar NC generation
-                if Mode == "NC" and (Flavor == "NuE" or Flavor == "NuEBar"):
-                    continue
-
                 if Flavor not in GlobalV.GenFlavorScales:
                     raise ValueError(f"No GENIE flavor scale defined for {Flavor}")
 
@@ -663,8 +659,6 @@ def MakeNeutCards(Tune, Targets, Events, Modes=None, Flavors=None):
                 TargetLabel = GlobalV.NeutTargetLabels.get(Target)
                 CNameList = []
                 if (Mode == "NC"):
-                    if (Flavor == "NuE" or Flavor == "NuEBar"):
-                        continue
                     for Name in FlatFluxNames:
                         part = Name.split("_")[2]        # "x-YGeV.root"
                         ErangeNC = part.replace(".root","")
