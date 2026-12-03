@@ -10,6 +10,8 @@ import src.PufinClasses as PC
 OutPath = os.environ.get("PUFIN_OUT")
 user = os.environ.get("USER")
 tmpdir = f"{OutPath}/{user}_temp_dir"
+if os.path.exists(tmpdir) == False:
+    os.mkdir(tmpdir)
 pufin_dir = os.path.realpath(__file__).replace("GenMain.py","")
 
 def DirectorySetup(Generator, SingleTarget=None, Mode=None):
@@ -289,8 +291,8 @@ def GenGenieFlatSingleFile(File):
         exec_string += f"-o {GenPath} "
         exec_string += f"--cross-sections $GENIE_XSEC_FILE"
 
-        subprocess.run(exec_string, shell=True, executable="/bin/bash", check=True)
         print(exec_string)
+        subprocess.run(exec_string, cwd=tmpdir, shell=True, executable="/bin/bash", check=True)
         print(f"Generated {GenName}")
     else:
         print("Original GENIE File exists")
@@ -315,7 +317,7 @@ def GenGenieFlatSingleFile(File):
         try:
             Genf = ROOT.TFile(GenPath)
         except:
-            raise RuntimeError("Cannot open GENIE file")
+            raise RuntimeError(f"Cannot open GENIE file {GenPath}")
 
         if Genf.IsZombie() or not Genf.Get("gtree"):
             Genf.Close()
@@ -329,13 +331,13 @@ def GenGenieFlatSingleFile(File):
         exec_string += f"-o {PrepPath} "
         exec_string += f"-f {Flux}"
 
-        subprocess.run(exec_string, shell=True, executable="/bin/bash", check=True)
+        subprocess.run(exec_string, cwd=tmpdir, shell=True, executable="/bin/bash", check=True)
         print(exec_string)
 
         exec_string = ""
         exec_string += f"nuisflat -i GENIE:{PrepPath} -o {FlatPath}"
 
-        subprocess.run(exec_string, shell=True, executable="/bin/bash", check=True)
+        subprocess.run(exec_string, cwd=tmpdir, shell=True, executable="/bin/bash", check=True)
         print(exec_string)
         print(f"Generated {FlatName}")
 
@@ -634,9 +636,20 @@ def GenGenieMultiOnNodeFiles(FileNames, CPUPercent):
 
     RunList = []
 
-    with concurrent.futures.ProcessPoolExecutor(max_workers=NCores) as exe:
-        for result in exe.map(GenGenieFlatSingleFile, FileNames):
-            RunList.append(result)
+    B = "X"
+
+    while (B.upper()!= "Y" and B.upper() != "N"):
+        B = input(f"Generate {len(FileNames)} files? (y/n)")
+        if B == "p":
+            print(FileNames)
+
+    if B.upper() == "Y":
+        with concurrent.futures.ProcessPoolExecutor(max_workers=NCores) as exe:
+            for result in exe.map(GenGenieFlatSingleFile, FileNames):
+                RunList.append(result)
+    else:
+        print("Exiting")
+        exit()
 
     return RunList
                     
