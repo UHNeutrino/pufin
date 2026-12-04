@@ -980,10 +980,15 @@ def MakeContour(Contour,GlobalSettings):
             df = pp.FlagParticleThresholds(df)
         if Contour.get("Cut"):
             df = df.Filter(Contour["Cut"])
-    
+
+        AutoBool = False
+
         for word in Contour["AxisInfo"].split(','):
                 AxisInfo.append(word)
         if Contour.get("AutoQuant"):
+            if Contour["AutoQuant"][0] == True:
+                AutoBool == True
+        if AutoBool:
             x = Contour["AutoQuant"][1]
             y = Contour["AutoQuant"][2]
             # Get the total number of events
