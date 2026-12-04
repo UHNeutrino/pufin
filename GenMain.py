@@ -1253,7 +1253,7 @@ def SystRWNeutAll(Tune, Dials, Values, SourcePath, GroupName=None, ValuesName=No
         RWInstance.RunRW(source_path=SourcePath)
         RWInstance.CleanUp()
 
-def SystReWeighter(Preset, Generator, SourcePath, Tune=None, Dials=None, Values=None, GroupName=None, ValuesName=None):
+def SystReWeighter(Preset, Generator, SourcePath, Tune=None, Dials=None, Values=None, GroupName=None, ValuesName=None, File=None):
     # outermost function that directs to T2KRW or NuSystematics
     if Generator.upper()=="NEUT":
         PresetDict = GlobalV.T2KRWPresets.get(Preset)
@@ -1266,15 +1266,25 @@ def SystReWeighter(Preset, Generator, SourcePath, Tune=None, Dials=None, Values=
             Values = PresetDict.get("value")
             GroupName = PresetDict.get("group_name")
             ValuesName = PresetDict.get("value_name")
+
+        if File!=None:
+            Card = File.replace(".root",".card") #assuming card is next to the rootfile with the same name
+            Outpath = File.replace(File.split("/")[-1],"")
+            template_path = pufin_dir+"src/t2krwSave.C"
+            for Dial in Dials:
+                RWInstance = PC.T2KReWeight(Dial,Values,group_name=GroupName,values_name=ValuesName)
+                RWInstance.MakeScript(template_path,tmpdir,File,Card,Outpath)
+                RWInstance.RunRW(source_path=SourcePath, timing=True)
+                RWInstance.CleanUp()
         
-        if any(v is None for v in (Tune,Dials,Values,SourcePath)):
-            print(f"Tune: {Tune}")
-            print(f"Dials: {Dials}")
-            print(f"Values: {Values}")
-            print(f"SourcePath: {SourcePath}")
-            raise ValueError("Need Tune Dial Value and SourcePath at least to do a syst RW")
-        
-        SystRWNeutAll(Tune,Dials,Values,SourcePath,GroupName=GroupName,ValuesName=ValuesName)
+        else:
+            if any(v is None for v in (Tune,Dials,Values,SourcePath)):
+                print(f"Tune: {Tune}")
+                print(f"Dials: {Dials}")
+                print(f"Values: {Values}")
+                print(f"SourcePath: {SourcePath}")
+                raise ValueError("Need Tune Dial Value and SourcePath at least to do a syst RW")
+            SystRWNeutAll(Tune,Dials,Values,SourcePath,GroupName=GroupName,ValuesName=ValuesName)
     
     elif Generator.upper()=="GENIE":
         print("Under Construction")
@@ -1328,9 +1338,10 @@ if __name__ =="__main__":
     # For Making Systematic reweight trees
     SystParser = subparsers.add_parser("SystRW")
     SystParser.add_argument("--generator", required=True)
-    SystParser.add_argument("--tune", required=True)
+    SystParser.add_argument("--tune", required=False)
     SystParser.add_argument("--preset", required=True)
     SystParser.add_argument("--source", required=True)
+    SystParser.add_argument("--File", required=False)
 
 
     args = parser.parse_args()
@@ -1369,7 +1380,7 @@ if __name__ =="__main__":
     elif args.command=="Check":
         CheckGeneratedFiles(Verbosity=args.Verbosity, UseRoot=args.UseRoot)
     elif args.command=="SystRW":
-        SystReWeighter(Preset=args.preset,Generator=args.generator,SourcePath=args.source, Tune=args.tune)
+        SystReWeighter(Preset=args.preset,Generator=args.generator,SourcePath=args.source, Tune=args.tune, File=args.File)
 
 
     
