@@ -470,7 +470,8 @@ class T2KReWeight:
 
         if timing != None:
             elapsed = time.perf_counter() - start
-            with open("timing.log", "a") as f:
+            self.TimingFile = self.ScriptName+".log"
+            with open(self.TimingFile, "a") as f:
                 f.write(f"{self.ScriptName}.C took {elapsed:.3f} seconds\n")
 
     def CleanUp(self):
