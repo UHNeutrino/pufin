@@ -502,7 +502,7 @@ class SpliningSyst:
     ###############################################
     def __init__(self,RWPath,TreeName,SplinePoints=None,Bounds=None):
         MakeSplines = True #will make splines unless you give it a file with splines already made
-        
+        self.TreeName = TreeName
         # decide on spline points
         if Bounds == None:
             Bounds = (-3,3)
@@ -536,7 +536,7 @@ class SpliningSyst:
 
         KnotPointsF = [float(x) for x in KnotPoints]
 
-        df = ROOT.RDataFrame(TreeName,RWPath)
+        df = ROOT.RDataFrame(self.TreeName,RWPath)
         branches = df.GetColumnNames()
         self.branch_list = [str(c) for c in branches]
 
@@ -549,20 +549,24 @@ class SpliningSyst:
 
         self.dial_list = []
         self.value_list = []
+        self.value_branches = []
         
         for branch in self.branch_list:
             # Assuming a branch name of "Dial_Name_DialValue" or "DialName_Dialvalue"
-            value = branch.split("_")[-1]
-            if value == "spline" or value == "x":
+            has_number = any(char.isdigit() for char in branch.split("_")[-1])
+            if has_number:
+                value = branch.split("_")[-1]
+                dial = branch.split(value)[0]
+                if "m" in value:
+                    value = value.replace("m","-")
+                if "p" in value:
+                    value = value.replace("p",".")
+                # print(value)
+                self.value_list.append(float(value))
+                self.dial_list.append(dial)
+                self.value_branches.append(branch)
+            else:
                 continue
-            dial = branch.split(value)[0]
-            if "m" in value:
-                value = value.replace("m","-")
-            if "p" in value:
-                value = value.replace("p",".")
-            # print(value)
-            self.value_list.append(float(value))
-            self.dial_list.append(dial)
 
         
        
@@ -623,11 +627,16 @@ class SpliningSyst:
             SplineName = RWPath.replace(".root","")
             print("Splines Made, Taking a snapshot")
             self.SplinePath = f"{SplineName}_WithSplines.root"
-            df.Snapshot("WeightsAndSplines",f"{SplineName}_WithSplines.root",self.branch_list)
+            df.Snapshot("weightstreeSpline",f"{SplineName}_WithSplines.root",self.branch_list)
+            self.SplineName = "weightstreeSpline"
             print(f"Saved Snapshot {SplineName}_WithSplines.root")
     
         else:
             self.SplinePath = RWPath
+            self.SplineName = self.TreeName
+            if TreeName == "weightstreeDiff":
+                self.DiffName = self.SplinePath
+                print("Diffs already Made")
             print("Splines already made")
 
     ##################
@@ -637,7 +646,7 @@ class SpliningSyst:
     ## Each dial will have a branch that showes the total difference and the fractional difference(?)
 
     def SplineDiff(self):
-        df = ROOT.RDataFrame("WeightsAndSplines",self.SplinePath)
+        df = ROOT.RDataFrame("weightstreeSpline",self.SplinePath)
         weightBranches = []
         uniqueDials = list(set(self.dial_list))
 
@@ -679,6 +688,9 @@ class SpliningSyst:
             {cppValues}
             for (size_t i = 0; i < n; ++i){{
                 Diff = Branches[i] - Spline.Eval(values[i]);
+                if (Diff<0){{
+                    Diff = Diff * -1;
+                }}
                 TotalDiff = TotalDiff + Diff;
             }}
             return TotalDiff;
@@ -697,6 +709,9 @@ class SpliningSyst:
             else {{
                 FDiff = (Branches[i] - Spline.Eval(values[i]))/Branches[i];
             }}
+            if (FDiff<0){{
+                FDiff = FDiff * -1;
+            }}
             TotalFDiff = TotalFDiff + FDiff;
         }}
         return TotalFDiff;
@@ -710,6 +725,9 @@ class SpliningSyst:
         {cppValues}
         for (size_t i = 0; i < n; ++i){{
             Diff = Branches[i] - Spline.Eval(values[i]);
+            if (Diff<0){{
+                Diff = Diff * -1;
+            }}
             TotalDiff = TotalDiff + Diff;
         }}
         return TotalDiff/n;
@@ -723,6 +741,9 @@ class SpliningSyst:
             {cppValues}
             for (size_t i = 0; i < n; ++i){{
                 Diff = (Branches[i] - Spline.Eval(values[i]))/Branches[i];
+                if (Diff<0){{
+                    Diff = Diff * -1;
+                }}
                 if (Diff > DiffMax){{
                     DiffMax=Diff;
                 }}
@@ -743,11 +764,96 @@ class SpliningSyst:
             self.branch_list.append(f"{Dial}_DiffMax")
 
 
-        NewSplineName = self.SplinePath.replace(".root","") + "_WithSplinesAndDiffs"
+        NewSplineName = self.SplinePath.replace("_WithSplines.root","") + "_WithSplinesAndDiffs"
+        self.DiffName = NewSplineName + ".root"
         print(NewSplineName)
         print("Made Spline diffs and fractional Diffs, Taking Snapshot")
-        df.Snapshot("WeightsAndSplines",f"{NewSplineName}.root",self.branch_list)
+        df.Snapshot("weightstreeDiff",f"{NewSplineName}.root",self.branch_list)
         print(f"Snapshot taken, saved to {NewSplineName}.root")
+
+
+    def CheckSpline(self, cut, max_plots, outdir):
+        if self.DiffName == None:
+            raise RuntimeError("Need to define spline metrics to check splines")
+
+        os.makedirs(outdir, exist_ok=True)
+        df = ROOT.RDataFrame("weightstreeDiff",self.DiffName)
+        dfcut = df.Filter(cut)
+        CutEvents = dfcut.Count().GetValue()
+
+        if CutEvents == 0:
+            print(f"No values match given cut {cut}")
+
+        else:
+            print(f"Total Events in cut: {CutEvents}")
+            # exit()
+            entries = dfcut.AsNumpy(["rdfentry_"])["rdfentry_"][:max_plots]
+
+            f = ROOT.TFile.Open(self.DiffName)   # keep f open while you use tree
+            tree = f.Get("weightstreeDiff")
+
+            rows = []
+            for entry in entries:
+                tree.GetEntry(int(entry))
+                row = {"entry": int(entry)}
+                for b in self.branch_list:
+                    row[b] = getattr(tree, b)
+                rows.append(row)
+
+            uniqueDials = list(set(self.dial_list))
+            for Dial in uniqueDials:
+                for row in rows:
+                    x_list = []
+                    y_list = []
+                    for i in range(0, len(self.value_list)):
+                        x_list.append(self.value_list[i])
+                        y_list.append(row[self.value_branches[i]])
+                        # print("X Value")
+                        # print(self.value_list[i])
+                        # print("Spline:")
+                        # print(row[f"{Dial}_spline"].Eval(self.value_list[i]))
+                        # print("Weight")
+                        # print(row[self.value_branches[i]])
+                        # print()
+                    x = np.array(x_list)
+                    y = np.array(y_list)
+                    pts = ROOT.TGraph(len(x), x, y)
+                    pts.SetTitle("spline and points;x;y")
+                    pts.SetMarkerStyle(20)
+                    pts.SetMarkerSize(0.50)
+                    pts.SetMarkerColor(ROOT.kBlue)
+
+                    spline = row[f"{Dial}_spline"]
+                    spline.SetLineColor(ROOT.kRed)
+                    spline.SetLineWidth(2)
+
+                    xf = np.linspace(x.min(), x.max(), 500)
+                    yf = np.array([spline.Eval(v) for v in xf], dtype="float64")
+                    lo, hi = min(y.min(), yf.min()), max(y.max(), yf.max())
+                    pad = 0.1 * (hi - lo) or 0.1
+                    pts.SetMinimum(lo - pad)
+                    pts.SetMaximum(hi + pad)
+                    c = ROOT.TCanvas("c", "c", 900, 600)
+                    pts.Draw("AP")          # A = axes, P = markers
+                    spline.Draw("L SAME")    # L = line, SAME = same pad
+                    leg = ROOT.TLegend(0.65, 0.75, 0.88, 0.88)
+                    leg.AddEntry(pts, "points", "p")
+                    leg.AddEntry(spline, "TSpline", "l")
+                    leg.Draw()
+                    
+                    entry = row["entry"]
+                    outputpng = f"{outdir}/{Dial}_event_{entry}_splineAndPoints.png"
+                    c.SaveAs(outputpng)
+                    outputroot = outputpng.replace(".png",".root")
+                    f = ROOT.TFile(outputroot, "RECREATE")
+                    c.Write()
+                    f.Close()
+                    print(f"saved {outputpng} and {outputroot}")
+
+
+
+
+
 
 
 if __name__ == "__main__":
@@ -779,14 +885,18 @@ if __name__ == "__main__":
     # testrw2.RunRW(source_path="/path/to/your/T2KRWsetup.sh")
     # testSplines = []
     # for Dial in G.T2KRWPresets["DenseAllT2KRWNIG"]["dial"]:
-    #     testFileSpline = f"/data/t2k-nova/T2KRWStudy/Weights/Weights_T2KRW_NeutTestSystCarbon_root_{Dial}_m3_3for600points.root"
+    #     testFileSpline = f"/path/to/test"
     #     print(testFileSpline)
     #     testSpline = SpliningSyst(testFileSpline,"weighttree")
     #     testSpline.SplineDiff()
 
-    testFileSpline = "/path/to/test/file.root"
-    testSpline = SpliningSyst(testFileSpline,"WeightsAndSplines")
-    testSpline.SplineDiff()
+
+    Dial = "SPP_Pi0Norm"
+    testFileSpline = f"path/to/test"
+    print(f"Running file {testFileSpline}")
+    testSpline = SpliningSyst(testFileSpline,"weightstreeDiff")
+    branchcut = f"{Dial}__diff > 0.000005"
+    testSpline.CheckSpline(cut=branchcut, max_plots=10, outdir=f"/paht/to/out{Dial}")
 
     # import json5
     # f = open("path/to/test/file.json5")
