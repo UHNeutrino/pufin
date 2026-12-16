@@ -6,6 +6,7 @@ import ROOT
 import glob
 import json5
 from itertools import product
+import GlobalV as G
 if __package__:
     import src.ParticlePlots as pp
 else:
@@ -537,48 +538,56 @@ class SpliningSyst:
 
         df = ROOT.RDataFrame(TreeName,RWPath)
         branches = df.GetColumnNames()
-        branch_list = [str(c) for c in branches]
+        self.branch_list = [str(c) for c in branches]
 
 
-        for branch in branch_list:
+        for branch in self.branch_list:
             branch_type = df.GetColumnType(branch) #If there's one spline, assuming all splines are there
             if "TSpline" in branch_type:
                 MakeSplines = False
                 continue
+
+        self.dial_list = []
+        self.value_list = []
+        
+        for branch in self.branch_list:
+            # Assuming a branch name of "Dial_Name_DialValue" or "DialName_Dialvalue"
+            value = branch.split("_")[-1]
+            if value == "spline" or value == "x":
+                continue
+            dial = branch.split(value)[0]
+            if "m" in value:
+                value = value.replace("m","-")
+            if "p" in value:
+                value = value.replace("p",".")
+            # print(value)
+            self.value_list.append(float(value))
+            self.dial_list.append(dial)
+
+        
        
         if MakeSplines: #Makes a branch of splines for each dial and saves it separately this df replace the weight df after
-            dial_list = []
-            value_list = []
-            
-            for branch in branch_list:
-                # Assuming a branch name of "Dial_Name_DialValue" or "DialName_Dialvalue"
-                value = branch.split("_")[-1]
-                dial = branch.split(value)[0]
-                value_list.append(float(value))
-                dial_list.append(dial)
-
-            for i in range(0,len(branch_list)):
-                if "-" in branch_list[i] or "." in branch_list[i]:
-                    branchSafe = branch_list[i].replace("-","m")
+            for i in range(0,len(self.branch_list)):
+                if "-" in self.branch_list[i] or "." in self.branch_list[i]:
+                    branchSafe = self.branch_list[i].replace("-","m")
                     branchSafe = branchSafe.replace(".","p")
-                    df = df.Alias(branchSafe,branch_list[i])
-                    branch_list[i] = branchSafe
-
+                    df = df.Alias(branchSafe,self.branch_list[i])
+                    self.branch_list[i] = branchSafe
             used_branches = []
             used_dial = []
             used_value = []
-            for i in range(0,len(value_list)):
-                if float(value_list[i]) in KnotPointsF:
-                    used_branches.append(branch_list[i])
-                    used_dial.append(dial_list[i])
-                    used_value.append(value_list[i])
+            for i in range(0,len(self.value_list)):
+                if float(self.value_list[i]) in KnotPointsF:
+                    used_branches.append(self.branch_list[i])
+                    used_dial.append(self.dial_list[i])
+                    used_value.append(self.value_list[i])
 
             
             if len(used_branches)%len(KnotPointsF) != 0:
                 print("ERROR WARNING")
                 for knot in KnotPointsF:
-                    if not (knot in value_list):
-                        raise RuntimeError(f"X point not found in weight file: {knot} not in {value_list}")
+                    if not (knot in self.value_list):
+                        raise RuntimeError(f"X point not found in weight file: {knot} not in {self.value_list}")
 
             self.SplineDict = {}
             #This dictionany will take the form {"systematic1":([x1,x2,x3],[branchName1,branchName2]),"systematic2":([x1,...],[branch1,...]),...}
@@ -608,15 +617,18 @@ class SpliningSyst:
                 df = df.Define(f"{systematic}_y", ysorted_inC)
                 df = df.Define(f"{systematic}_spline", f"MakeSpline({systematic}_x, {systematic}_y)")
 
-                branch_list.append(f"{systematic}_spline")
-                branch_list.append(f"{systematic}_x")
+                self.branch_list.append(f"{systematic}_spline")
+                self.branch_list.append(f"{systematic}_x")
 
-
+            SplineName = RWPath.replace(".root","")
             print("Splines Made, Taking a snapshot")
-            df.Snapshot("WeightsAndSplines","W&Stest.root",branch_list)
+            self.SplinePath = f"{SplineName}_WithSplines.root"
+            df.Snapshot("WeightsAndSplines",f"{SplineName}_WithSplines.root",self.branch_list)
+            print(f"Saved Snapshot {SplineName}_WithSplines.root")
     
         else:
-            raise NotImplementedError("Working on already made splines")
+            self.SplinePath = RWPath
+            print("Splines already made")
 
     ##################
     ## Takes all splines made and compares them to the full reweights with all points
@@ -624,8 +636,118 @@ class SpliningSyst:
     ## Finds difference between spline and RW value and saves it as a new column
     ## Each dial will have a branch that showes the total difference and the fractional difference(?)
 
-    def GroupSplines(self):
-        raise NotImplementedError("Working on Spline Tests against full systematics")
+    def SplineDiff(self):
+        df = ROOT.RDataFrame("WeightsAndSplines",self.SplinePath)
+        weightBranches = []
+        uniqueDials = list(set(self.dial_list))
+
+        # this dictionary holds all unique dials and the corresponding list of branches for each
+        DialDict = {} 
+
+        cppValues = f"std::array<double, {len(self.value_list)}> values = "+ "{"
+        cppBranchesStart = f"std::array<double, {len(self.value_list)}> branches = "+ "{"
+
+        for value in self.value_list:
+            cppValues =cppValues + f" {value},"
+
+        for Dial in uniqueDials:
+            DialDict[Dial] = cppBranchesStart
+    
+        for branch in self.branch_list:
+            if ("_spline" not in branch) and ("_x" not in branch):
+                weightBranches.append(branch)
+                for Dial in DialDict:
+                    if Dial in branch:
+                        DialDict[Dial] = DialDict[Dial] + f" {branch},"
+
+
+        for Dial in uniqueDials:
+            DialDict[Dial] =  DialDict[Dial][:-1] +"};"
+            DialDict[Dial] = f"""{DialDict[Dial]}
+            return branches;"""
+        #     for i in range(0,len(DialDict[Dial].split(","))):
+        #         print(f"{DialDict[Dial].split(',')[i]} -> {cppValues.split(',')[i]}")
+        
+        cppValues =cppValues[:-1] + "};"
+
+        ROOT.gInterpreter.Declare(f"""
+            double GetDiff(TSpline3 Spline, std::array<double,{len(self.value_list)}> Branches)
+            {{
+            int n = {len(self.value_list)};
+            double TotalDiff = 0;
+            double Diff = 0;
+            {cppValues}
+            for (size_t i = 0; i < n; ++i){{
+                Diff = Branches[i] - Spline.Eval(values[i]);
+                TotalDiff = TotalDiff + Diff;
+            }}
+            return TotalDiff;
+            }}""")
+        ROOT.gInterpreter.Declare(f"""
+        double GetFDiff(TSpline3 Spline, std::array<double,{len(self.value_list)}> Branches)
+        {{
+        int n = {len(self.value_list)};
+        double TotalFDiff = 0;
+        double FDiff = 0;
+        {cppValues}
+        for (size_t i = 0; i < n; ++i){{
+            if (Branches[i] == 0){{
+                FDiff = 0;
+            }}
+            else {{
+                FDiff = (Branches[i] - Spline.Eval(values[i]))/Branches[i];
+            }}
+            TotalFDiff = TotalFDiff + FDiff;
+        }}
+        return TotalFDiff;
+        }}""")
+        ROOT.gInterpreter.Declare(f"""
+        double GetDiffAvg(TSpline3 Spline, std::array<double,{len(self.value_list)}> Branches)
+        {{
+        int n = {len(self.value_list)};
+        double TotalDiff = 0;
+        double Diff = 0;
+        {cppValues}
+        for (size_t i = 0; i < n; ++i){{
+            Diff = Branches[i] - Spline.Eval(values[i]);
+            TotalDiff = TotalDiff + Diff;
+        }}
+        return TotalDiff/n;
+        }}""")
+        ROOT.gInterpreter.Declare(f"""
+            double GetDiffMax(TSpline3 Spline, std::array<double,{len(self.value_list)}> Branches)
+            {{
+            int n = {len(self.value_list)};
+            double DiffMax = 0;
+            double Diff = 0;
+            {cppValues}
+            for (size_t i = 0; i < n; ++i){{
+                Diff = (Branches[i] - Spline.Eval(values[i]))/Branches[i];
+                if (Diff > DiffMax){{
+                    DiffMax=Diff;
+                }}
+            }}
+            return DiffMax;
+            }}""")
+
+        for Dial in uniqueDials:
+            df = df.Define(f"{Dial}_list",DialDict[Dial])
+            df = df.Define(f"{Dial}_diff",f"GetDiff({Dial}_spline,{Dial}_list)")
+            df = df.Define(f"{Dial}_Fdiff",f"GetFDiff({Dial}_spline,{Dial}_list)")
+            df = df.Define(f"{Dial}_DiffAvg",f"GetDiffAvg({Dial}_spline,{Dial}_list)")
+            df = df.Define(f"{Dial}_DiffMax",f"GetDiffMax({Dial}_spline,{Dial}_list)")
+
+            self.branch_list.append(f"{Dial}_diff")
+            self.branch_list.append(f"{Dial}_Fdiff")
+            self.branch_list.append(f"{Dial}_DiffAvg")
+            self.branch_list.append(f"{Dial}_DiffMax")
+
+
+        NewSplineName = self.SplinePath.replace(".root","") + "_WithSplinesAndDiffs"
+        print(NewSplineName)
+        print("Made Spline diffs and fractional Diffs, Taking Snapshot")
+        df.Snapshot("WeightsAndSplines",f"{NewSplineName}.root",self.branch_list)
+        print(f"Snapshot taken, saved to {NewSplineName}.root")
 
 
 if __name__ == "__main__":
@@ -655,6 +777,17 @@ if __name__ == "__main__":
 
     # testrw1.RunRW(source_path="/path/to/your/T2KRWsetup.sh")
     # testrw2.RunRW(source_path="/path/to/your/T2KRWsetup.sh")
+    # testSplines = []
+    # for Dial in G.T2KRWPresets["DenseAllT2KRWNIG"]["dial"]:
+    #     testFileSpline = f"/data/t2k-nova/T2KRWStudy/Weights/Weights_T2KRW_NeutTestSystCarbon_root_{Dial}_m3_3for600points.root"
+    #     print(testFileSpline)
+    #     testSpline = SpliningSyst(testFileSpline,"weighttree")
+    #     testSpline.SplineDiff()
+
+    testFileSpline = "/path/to/test/file.root"
+    testSpline = SpliningSyst(testFileSpline,"WeightsAndSplines")
+    testSpline.SplineDiff()
+
     # import json5
     # f = open("path/to/test/file.json5")
     # print("reading json5")
